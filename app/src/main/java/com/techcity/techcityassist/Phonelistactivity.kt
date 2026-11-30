@@ -29,7 +29,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -925,6 +924,61 @@ fun getPhoneDisplayName(phone: Phone): String {
     }
 }
 
+/**
+ * Builds the intent for PhoneComparisonActivity. Shared by the two-card
+ * comparison dialog and the discontinued-model picker so both entry points
+ * hand over identical data.
+ */
+fun buildComparisonIntent(
+    context: Context,
+    phone1: Phone,
+    phone2: Phone,
+    phone1Discontinued: Boolean = false,
+    phone2Discontinued: Boolean = false
+): Intent {
+    return Intent(context, PhoneComparisonActivity::class.java).apply {
+        // Phone 1 data
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DOC_ID, phone1.phoneDocId)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MANUFACTURER, phone1.manufacturer)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MODEL, phone1.model)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RAM, phone1.ram)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_STORAGE, phone1.storage)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RETAIL_PRICE, phone1.retailPrice)
+        putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE1_COLORS, ArrayList(phone1.colors))
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_CHIPSET, phone1.chipset)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_FRONT_CAMERA, phone1.frontCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REAR_CAMERA, phone1.rearCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_BATTERY, phone1.batteryCapacity)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DISPLAY_SIZE, phone1.displaySize)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_OS, phone1.os)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_NETWORK, phone1.network)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RESOLUTION, phone1.resolution)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REFRESH_RATE, phone1.refreshRate)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_WIRED_CHARGING, phone1.wiredCharging)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DISCONTINUED, phone1Discontinued)
+
+        // Phone 2 data
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DOC_ID, phone2.phoneDocId)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MANUFACTURER, phone2.manufacturer)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MODEL, phone2.model)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RAM, phone2.ram)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_STORAGE, phone2.storage)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RETAIL_PRICE, phone2.retailPrice)
+        putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE2_COLORS, ArrayList(phone2.colors))
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_CHIPSET, phone2.chipset)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_FRONT_CAMERA, phone2.frontCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REAR_CAMERA, phone2.rearCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_BATTERY, phone2.batteryCapacity)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DISPLAY_SIZE, phone2.displaySize)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_OS, phone2.os)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_NETWORK, phone2.network)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RESOLUTION, phone2.resolution)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REFRESH_RATE, phone2.refreshRate)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_WIRED_CHARGING, phone2.wiredCharging)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DISCONTINUED, phone2Discontinued)
+    }
+}
+
 @Composable
 fun PhoneListScreen(
     modifier: Modifier = Modifier,
@@ -952,6 +1006,18 @@ fun PhoneListScreen(
     // Track merged groups for variant selection in comparison dialog
     var markedMergedGroup by remember { mutableStateOf<MergedPhoneGroup?>(null) }
     var compareWithMergedGroup by remember { mutableStateOf<MergedPhoneGroup?>(null) }
+
+    // Held card for the discontinued-model picker (extended long press).
+    var phasedOutDialogPhone by remember { mutableStateOf<Phone?>(null) }
+    val openPhasedOutDialog: (Phone) -> Unit = { phone ->
+        // The extended hold always wins: drop any ordinary comparison in progress.
+        markedPhoneForComparison = null
+        markedMergedGroup = null
+        phoneToCompareWith = null
+        compareWithMergedGroup = null
+        showComparisonDialog = false
+        phasedOutDialogPhone = phone
+    }
 
     // Store phone images for all phones (phoneDocId -> PhoneImages)
     var phoneImagesMap by remember { mutableStateOf<Map<String, PhoneImages>>(emptyMap()) }
@@ -1082,6 +1148,20 @@ fun PhoneListScreen(
                 showComparisonDialog = false
             } else if (refreshed != compare) {
                 phoneToCompareWith = refreshed
+            }
+        }
+        phasedOutDialogPhone?.let { held ->
+            val refreshed = refreshOf(held)
+            if (refreshed == null) {
+                // The held card sold out while the picker was open.
+                phasedOutDialogPhone = null
+                Toast.makeText(
+                    context,
+                    "${getPhoneDisplayName(held)} is no longer available",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else if (refreshed != held) {
+                phasedOutDialogPhone = refreshed
             }
         }
     }
@@ -1411,6 +1491,34 @@ fun PhoneListScreen(
     }
 
     // Comparison confirmation dialog
+    // Discontinued-model picker (extended long press on a card)
+    phasedOutDialogPhone?.let { held ->
+        // Every model with available inventory, any variant, any location.
+        val availableModelKeys = remember(phones) {
+            (phones + PhoneListHolder.allDevices)
+                .map { modelKey(it.manufacturer, it.model) }
+                .toHashSet()
+        }
+        PhasedOutComparisonDialog(
+            heldPhone = held,
+            deviceType = deviceType,
+            availableModelKeys = availableModelKeys,
+            imageLoader = imageLoader,
+            onDismiss = { phasedOutDialogPhone = null },
+            onModelSelected = { model ->
+                context.startActivity(
+                    buildComparisonIntent(
+                        context = context,
+                        phone1 = held,
+                        phone2 = model.toComparisonPhone(),
+                        phone2Discontinued = true
+                    )
+                )
+                phasedOutDialogPhone = null
+            }
+        )
+    }
+
     if (showComparisonDialog && markedPhoneForComparison != null && phoneToCompareWith != null) {
         AlertDialog(
             onDismissRequest = {
@@ -1579,46 +1687,13 @@ fun PhoneListScreen(
                 TextButton(
                     onClick = {
                         // Navigate to comparison activity
-                        val intent = Intent(context, PhoneComparisonActivity::class.java).apply {
-                            // Phone 1 data
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DOC_ID, markedPhoneForComparison!!.phoneDocId)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MANUFACTURER, markedPhoneForComparison!!.manufacturer)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MODEL, markedPhoneForComparison!!.model)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RAM, markedPhoneForComparison!!.ram)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_STORAGE, markedPhoneForComparison!!.storage)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RETAIL_PRICE, markedPhoneForComparison!!.retailPrice)
-                            putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE1_COLORS, ArrayList(markedPhoneForComparison!!.colors))
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_CHIPSET, markedPhoneForComparison!!.chipset)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_FRONT_CAMERA, markedPhoneForComparison!!.frontCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REAR_CAMERA, markedPhoneForComparison!!.rearCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_BATTERY, markedPhoneForComparison!!.batteryCapacity)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DISPLAY_SIZE, markedPhoneForComparison!!.displaySize)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_OS, markedPhoneForComparison!!.os)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_NETWORK, markedPhoneForComparison!!.network)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RESOLUTION, markedPhoneForComparison!!.resolution)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REFRESH_RATE, markedPhoneForComparison!!.refreshRate)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_WIRED_CHARGING, markedPhoneForComparison!!.wiredCharging)
-
-                            // Phone 2 data
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DOC_ID, phoneToCompareWith!!.phoneDocId)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MANUFACTURER, phoneToCompareWith!!.manufacturer)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MODEL, phoneToCompareWith!!.model)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RAM, phoneToCompareWith!!.ram)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_STORAGE, phoneToCompareWith!!.storage)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RETAIL_PRICE, phoneToCompareWith!!.retailPrice)
-                            putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE2_COLORS, ArrayList(phoneToCompareWith!!.colors))
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_CHIPSET, phoneToCompareWith!!.chipset)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_FRONT_CAMERA, phoneToCompareWith!!.frontCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REAR_CAMERA, phoneToCompareWith!!.rearCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_BATTERY, phoneToCompareWith!!.batteryCapacity)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DISPLAY_SIZE, phoneToCompareWith!!.displaySize)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_OS, phoneToCompareWith!!.os)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_NETWORK, phoneToCompareWith!!.network)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RESOLUTION, phoneToCompareWith!!.resolution)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REFRESH_RATE, phoneToCompareWith!!.refreshRate)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_WIRED_CHARGING, phoneToCompareWith!!.wiredCharging)
-                        }
-                        context.startActivity(intent)
+                        context.startActivity(
+                            buildComparisonIntent(
+                                context = context,
+                                phone1 = markedPhoneForComparison!!,
+                                phone2 = phoneToCompareWith!!
+                            )
+                        )
 
                         showComparisonDialog = false
                         markedPhoneForComparison = null
@@ -1806,6 +1881,9 @@ fun PhoneListScreen(
                                     showComparisonDialog = true
                                 }
                             },
+                            onExtendedLongClick = { variant ->
+                                openPhasedOutDialog(mergedVariantToPhone(group, variant))
+                            },
                             isAlternate = index % 2 == 1,
                             initialColorIndex = index % 2
                         )
@@ -1848,6 +1926,7 @@ fun PhoneListScreen(
                                     showComparisonDialog = true
                                 }
                             },
+                            onExtendedLongClick = { openPhasedOutDialog(phone) },
                             isAlternate = index % 2 == 1,
                             initialColorIndex = index % 2  // Alternate starting color
                         )
@@ -2007,6 +2086,7 @@ fun PhoneCard(
     isMarkedForComparison: Boolean = false,
     onClick: (selectedColorName: String) -> Unit,
     onLongClick: () -> Unit = {},
+    onExtendedLongClick: () -> Unit = {},
     isAlternate: Boolean = false,
     initialColorIndex: Int = 0
 ) {
@@ -2256,14 +2336,13 @@ fun PhoneCard(
                     Modifier
                 }
             )
-            .combinedClickable(
+            .extendedCombinedClickable(
                 onClick = {
                     val currentColorName = colorsWithImages.getOrNull(getActualColorIndex(pagerState.currentPage))?.colorName ?: ""
                     onClick(currentColorName)
                 },
-                onLongClick = {
-                    onLongClick()
-                }
+                onLongClick = { onLongClick() },
+                onExtendedLongClick = { onExtendedLongClick() }
             ),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation),

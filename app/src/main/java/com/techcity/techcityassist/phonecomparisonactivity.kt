@@ -86,6 +86,10 @@ class PhoneComparisonActivity : ComponentActivity() {
         const val EXTRA_PHONE2_RESOLUTION = "phone2_resolution"
         const val EXTRA_PHONE2_REFRESH_RATE = "phone2_refresh_rate"
         const val EXTRA_PHONE2_WIRED_CHARGING = "phone2_wired_charging"
+
+        // True when that side is a discontinued model (specs only, no inventory)
+        const val EXTRA_PHONE1_DISCONTINUED = "phone1_discontinued"
+        const val EXTRA_PHONE2_DISCONTINUED = "phone2_discontinued"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,11 +138,16 @@ class PhoneComparisonActivity : ComponentActivity() {
             wiredCharging = intent.getIntExtra(EXTRA_PHONE2_WIRED_CHARGING, 0)
         )
 
+        val phone1Discontinued = intent.getBooleanExtra(EXTRA_PHONE1_DISCONTINUED, false)
+        val phone2Discontinued = intent.getBooleanExtra(EXTRA_PHONE2_DISCONTINUED, false)
+
         setContent {
             TechCityAssistTheme {
                 PhoneComparisonScreen(
                     phone1 = phone1,
                     phone2 = phone2,
+                    phone1Discontinued = phone1Discontinued,
+                    phone2Discontinued = phone2Discontinued,
                     onBackPress = { finish() }
                 )
             }
@@ -458,7 +467,11 @@ private fun <T : Comparable<T>> compareValues(value1: T?, value2: T?): Int {
     }
 }
 
-private fun computeSpecComparisons(phone1: Phone, phone2: Phone): SpecComparisonResults {
+private fun computeSpecComparisons(
+    phone1: Phone,
+    phone2: Phone,
+    neutralVariantRows: Boolean = false
+): SpecComparisonResults {
     val comparisons = mutableMapOf<String, Int>()
 
     val displaySize1 = extractDisplaySize(phone1.displaySize)
@@ -497,21 +510,39 @@ private fun computeSpecComparisons(phone1: Phone, phone2: Phone): SpecComparison
     val network2 = extractNetworkGeneration(phone2.network)
     comparisons["Network"] = compareValues(network1, network2)
 
-    val ram1 = extractNumberWithCommas(phone1.ram)
-    val ram2 = extractNumberWithCommas(phone2.ram)
-    comparisons["RAM"] = compareValues(ram1, ram2)
+    if (neutralVariantRows) {
+        // A discontinued model lists every RAM/storage option rather than
+        // one in-stock variant, so there is nothing fair to compare.
+        comparisons["RAM"] = 0
+        comparisons["Storage"] = 0
+    } else {
+        val ram1 = extractNumberWithCommas(phone1.ram)
+        val ram2 = extractNumberWithCommas(phone2.ram)
+        comparisons["RAM"] = compareValues(ram1, ram2)
 
-    val storage1 = extractNumberWithCommas(phone1.storage)
-    val storage2 = extractNumberWithCommas(phone2.storage)
-    comparisons["Storage"] = compareValues(storage1, storage2)
+        val storage1 = extractNumberWithCommas(phone1.storage)
+        val storage2 = extractNumberWithCommas(phone2.storage)
+        comparisons["Storage"] = compareValues(storage1, storage2)
+    }
 
     return SpecComparisonResults(comparisons)
+}
+
+/**
+ * A discontinued model's colours come from its spec document; when that
+ * array was empty, fall back to the colour keys of its image document.
+ */
+private fun withFallbackColors(phone: Phone, images: PhoneImages?, isDiscontinued: Boolean): Phone {
+    if (!isDiscontinued || phone.colors.isNotEmpty() || images == null) return phone
+    return phone.copy(colors = images.getAvailableColors())
 }
 
 @Composable
 fun PhoneComparisonScreen(
     phone1: Phone,
     phone2: Phone,
+    phone1Discontinued: Boolean = false,
+    phone2Discontinued: Boolean = false,
     onBackPress: () -> Unit
 ) {
     val context = LocalContext.current
@@ -524,8 +555,19 @@ fun PhoneComparisonScreen(
     var phone2Images by remember { mutableStateOf<PhoneImages?>(null) }
     var isLoading by remember { mutableStateOf(true) }
 
-    val specComparisons = remember(phone1, phone2) {
-        computeSpecComparisons(phone1, phone2)
+    val phone1Effective = remember(phone1, phone1Images, phone1Discontinued) {
+        withFallbackColors(phone1, phone1Images, phone1Discontinued)
+    }
+    val phone2Effective = remember(phone2, phone2Images, phone2Discontinued) {
+        withFallbackColors(phone2, phone2Images, phone2Discontinued)
+    }
+
+    val specComparisons = remember(phone1, phone2, phone1Discontinued, phone2Discontinued) {
+        computeSpecComparisons(
+            phone1,
+            phone2,
+            neutralVariantRows = phone1Discontinued || phone2Discontinued
+        )
     }
 
     val specRowHeights = remember { mutableStateMapOf<String, Dp>() }
@@ -598,9 +640,10 @@ fun PhoneComparisonScreen(
         ) {
             // Phone 1 column (LEFT)
             PhoneComparisonColumn(
-                phone = phone1,
+                phone = phone1Effective,
                 phoneImages = phone1Images,
                 isLoading = isLoading,
+                isDiscontinued = phone1Discontinued,
                 specComparisons = specComparisons,
                 specRowHeights = specRowHeights,
                 onSpecRowHeightMeasured = onSpecRowHeightMeasured,
@@ -623,9 +666,10 @@ fun PhoneComparisonScreen(
 
             // Phone 2 column (RIGHT)
             PhoneComparisonColumn(
-                phone = phone2,
+                phone = phone2Effective,
                 phoneImages = phone2Images,
                 isLoading = isLoading,
+                isDiscontinued = phone2Discontinued,
                 specComparisons = specComparisons,
                 specRowHeights = specRowHeights,
                 onSpecRowHeightMeasured = onSpecRowHeightMeasured,
@@ -656,12 +700,15 @@ fun PhoneComparisonColumn(
     showBackgroundPill: Boolean,
     isLeftColumn: Boolean,
     layoutConfig: ComparisonLayoutConfig,
+    isDiscontinued: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val formatter = remember { NumberFormat.getNumberInstance(Locale.US) }
 
-    var selectedColorName by remember(phone.phoneDocId) {
+    // Keyed on the colour list too: a discontinued model's colours can
+    // arrive after first composition (image-document fallback).
+    var selectedColorName by remember(phone.phoneDocId, phone.colors) {
         mutableStateOf(phone.colors.firstOrNull() ?: "")
     }
 
@@ -729,6 +776,7 @@ fun PhoneComparisonColumn(
                 0 -> {
                     PhoneSpecsView(
                         phone = phone,
+                        isDiscontinued = isDiscontinued,
                         specComparisons = specComparisons,
                         specRowHeights = specRowHeights,
                         onSpecRowHeightMeasured = onSpecRowHeightMeasured,
@@ -757,10 +805,15 @@ fun PhoneComparisonColumn(
         // Price - USES CONFIG
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = if (phone.retailPrice > 0) "₱${String.format("%,.2f", phone.retailPrice)}" else "N/A",
+            text = when {
+                isDiscontinued -> "NOT AVAILABLE"
+                phone.retailPrice > 0 -> "₱${String.format("%,.2f", phone.retailPrice)}"
+                else -> "N/A"
+            },
             fontSize = layoutConfig.priceFontSize,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFFDB2E2E)
+            color = Color(0xFFDB2E2E),
+            maxLines = 1
         )
         Spacer(modifier = Modifier.height(layoutConfig.priceBottomSpacing))
     }
@@ -770,6 +823,7 @@ fun PhoneComparisonColumn(
 fun PhoneSpecsView(
     phone: Phone,
     specComparisons: SpecComparisonResults,
+    isDiscontinued: Boolean = false,
     specRowHeights: SnapshotStateMap<String, Dp>,
     onSpecRowHeightMeasured: (String, Dp) -> Unit,
     showComparisonArrows: Boolean,
@@ -957,7 +1011,7 @@ fun PhoneSpecsView(
         ComparisonSpecRow(
             iconRes = R.raw.ram_icon,
             label = "RAM",
-            value = if (phone.ram.isNotEmpty()) "${phone.ram}GB" else "N/A",
+            value = formatVariantOptions(phone.ram, isDiscontinued),
             comparisonResult = specComparisons.getResult("RAM"),
             minHeight = specRowHeights["RAM"] ?: 0.dp,
             onHeightMeasured = { height -> onSpecRowHeightMeasured("RAM", height) },
@@ -973,7 +1027,7 @@ fun PhoneSpecsView(
         ComparisonSpecRow(
             iconRes = R.raw.storage_icon,
             label = "Storage",
-            value = if (phone.storage.isNotEmpty()) "${phone.storage}GB" else "N/A",
+            value = formatVariantOptions(phone.storage, isDiscontinued),
             comparisonResult = specComparisons.getResult("Storage"),
             minHeight = specRowHeights["Storage"] ?: 0.dp,
             onHeightMeasured = { height -> onSpecRowHeightMeasured("Storage", height) },
@@ -1291,6 +1345,17 @@ fun ComparisonColorDot(
 // ============================================
 // Utility Functions
 // ============================================
+
+/**
+ * RAM/storage value for a spec row. A discontinued model carries every
+ * option joined with " / ", so the unit is spaced off; an empty value on a
+ * discontinued model reads "Not Available" (spec FR 14).
+ */
+private fun formatVariantOptions(value: String, isDiscontinued: Boolean): String = when {
+    value.isEmpty() -> if (isDiscontinued) "Not Available" else "N/A"
+    value.contains("/") -> "$value GB"
+    else -> "${value}GB"
+}
 
 private fun formatModelNameComparison(model: String): String {
     return model

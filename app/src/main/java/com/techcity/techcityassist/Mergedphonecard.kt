@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -294,6 +293,7 @@ fun MergedPhoneCard(
     isMarkedForComparison: Boolean = false,
     onClick: (selectedVariant: MergedVariant, selectedColorName: String) -> Unit,
     onLongClick: (selectedVariant: MergedVariant) -> Unit = {},
+    onExtendedLongClick: (selectedVariant: MergedVariant) -> Unit = {},
     isAlternate: Boolean = false,
     initialColorIndex: Int = 0
 ) {
@@ -389,9 +389,10 @@ fun MergedPhoneCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(cardHeight)
-            .combinedClickable(
+            .extendedCombinedClickable(
                 onClick = { onClick(group.variants.first(), currentColorName) },
-                onLongClick = { onLongClick(group.variants.first()) }
+                onLongClick = { onLongClick(group.variants.first()) },
+                onExtendedLongClick = { onExtendedLongClick(group.variants.first()) }
             )
             .then(
                 if (isMarkedForComparison) {
@@ -536,9 +537,10 @@ fun MergedPhoneCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .combinedClickable(
+                                .extendedCombinedClickable(
                                     onClick = { onClick(variant, currentColorName) },
-                                    onLongClick = { onLongClick(variant) }
+                                    onLongClick = { onLongClick(variant) },
+                                    onExtendedLongClick = { onExtendedLongClick(variant) }
                                 ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
