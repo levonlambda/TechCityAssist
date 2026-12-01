@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import android.os.Bundle
 import android.util.Log
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,7 +30,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -232,7 +232,11 @@ data class CardLayoutConfig(
     // and SMALL tier (9" or less): the card image fills this fraction of its
     // slot height (~15% smaller) so its edges stay inside the 140dp column. Other tiers
     // keep 1f, i.e. the original fillMaxHeight().
-    val imageHeightFraction: Float = 1f
+    val imageHeightFraction: Float = 1f,
+
+    // Compact Mode (spec: compact-mode-phone-list): hide the card's image
+    // column (pager, colour name, colour dots) so the specs get the full width.
+    val hideImageColumn: Boolean = false
 )
 
 /**
@@ -360,6 +364,9 @@ fun MainScreen(
 
     // View mode: false = expanded (individual cards), true = merged (grouped cards)
     var useMergedView by remember { mutableStateOf(true) }
+
+    // Compact Mode: hides the card image column. Persisted per device.
+    var useCompactMode by remember { mutableStateOf(ViewModePrefs.isCompactMode(context)) }
 
     // Store location picker (opened from the kebab menu)
     var showLocationDialog by remember { mutableStateOf(false) }
@@ -762,6 +769,30 @@ fun MainScreen(
                             }
                         )
 
+                        // Compact Mode: hide card images so specs fit on phones
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = useCompactMode,
+                                        onCheckedChange = null,
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = Color(0xFFFCF9F5),
+                                            checkmarkColor = Color.Black,
+                                            uncheckedColor = Color.Black
+                                        )
+                                    )
+                                    Text("Compact Mode", color = Color.Black)
+                                }
+                            },
+                            onClick = {
+                                useCompactMode = !useCompactMode
+                                ViewModePrefs.setCompactMode(context, useCompactMode)
+                            }
+                        )
+
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                         // Sign out: clears cached data and returns to the login
@@ -798,7 +829,8 @@ fun MainScreen(
                     } ?: "All"
                 }
             },
-            useMergedView = useMergedView
+            useMergedView = useMergedView,
+            useCompactMode = useCompactMode
         )
     }
 }
@@ -925,6 +957,61 @@ fun getPhoneDisplayName(phone: Phone): String {
     }
 }
 
+/**
+ * Builds the intent for PhoneComparisonActivity. Shared by the two-card
+ * comparison dialog and the discontinued-model picker so both entry points
+ * hand over identical data.
+ */
+fun buildComparisonIntent(
+    context: Context,
+    phone1: Phone,
+    phone2: Phone,
+    phone1Discontinued: Boolean = false,
+    phone2Discontinued: Boolean = false
+): Intent {
+    return Intent(context, PhoneComparisonActivity::class.java).apply {
+        // Phone 1 data
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DOC_ID, phone1.phoneDocId)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MANUFACTURER, phone1.manufacturer)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MODEL, phone1.model)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RAM, phone1.ram)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_STORAGE, phone1.storage)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RETAIL_PRICE, phone1.retailPrice)
+        putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE1_COLORS, ArrayList(phone1.colors))
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_CHIPSET, phone1.chipset)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_FRONT_CAMERA, phone1.frontCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REAR_CAMERA, phone1.rearCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_BATTERY, phone1.batteryCapacity)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DISPLAY_SIZE, phone1.displaySize)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_OS, phone1.os)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_NETWORK, phone1.network)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RESOLUTION, phone1.resolution)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REFRESH_RATE, phone1.refreshRate)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_WIRED_CHARGING, phone1.wiredCharging)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DISCONTINUED, phone1Discontinued)
+
+        // Phone 2 data
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DOC_ID, phone2.phoneDocId)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MANUFACTURER, phone2.manufacturer)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MODEL, phone2.model)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RAM, phone2.ram)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_STORAGE, phone2.storage)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RETAIL_PRICE, phone2.retailPrice)
+        putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE2_COLORS, ArrayList(phone2.colors))
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_CHIPSET, phone2.chipset)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_FRONT_CAMERA, phone2.frontCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REAR_CAMERA, phone2.rearCamera)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_BATTERY, phone2.batteryCapacity)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DISPLAY_SIZE, phone2.displaySize)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_OS, phone2.os)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_NETWORK, phone2.network)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RESOLUTION, phone2.resolution)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REFRESH_RATE, phone2.refreshRate)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_WIRED_CHARGING, phone2.wiredCharging)
+        putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DISCONTINUED, phone2Discontinued)
+    }
+}
+
 @Composable
 fun PhoneListScreen(
     modifier: Modifier = Modifier,
@@ -932,7 +1019,8 @@ fun PhoneListScreen(
     selectedManufacturer: String = "All",
     deviceType: String = "phone",
     onManufacturersLoaded: (List<String>) -> Unit = {},
-    useMergedView: Boolean = false
+    useMergedView: Boolean = false,
+    useCompactMode: Boolean = false
 ) {
     val context = LocalContext.current
     var phones by remember { mutableStateOf<List<Phone>>(emptyList()) }
@@ -952,6 +1040,18 @@ fun PhoneListScreen(
     // Track merged groups for variant selection in comparison dialog
     var markedMergedGroup by remember { mutableStateOf<MergedPhoneGroup?>(null) }
     var compareWithMergedGroup by remember { mutableStateOf<MergedPhoneGroup?>(null) }
+
+    // Held card for the discontinued-model picker (extended long press).
+    var phasedOutDialogPhone by remember { mutableStateOf<Phone?>(null) }
+    val openPhasedOutDialog: (Phone) -> Unit = { phone ->
+        // The extended hold always wins: drop any ordinary comparison in progress.
+        markedPhoneForComparison = null
+        markedMergedGroup = null
+        phoneToCompareWith = null
+        compareWithMergedGroup = null
+        showComparisonDialog = false
+        phasedOutDialogPhone = phone
+    }
 
     // Store phone images for all phones (phoneDocId -> PhoneImages)
     var phoneImagesMap by remember { mutableStateOf<Map<String, PhoneImages>>(emptyMap()) }
@@ -1082,6 +1182,20 @@ fun PhoneListScreen(
                 showComparisonDialog = false
             } else if (refreshed != compare) {
                 phoneToCompareWith = refreshed
+            }
+        }
+        phasedOutDialogPhone?.let { held ->
+            val refreshed = refreshOf(held)
+            if (refreshed == null) {
+                // The held card sold out while the picker was open.
+                phasedOutDialogPhone = null
+                Toast.makeText(
+                    context,
+                    "${getPhoneDisplayName(held)} is no longer available",
+                    Toast.LENGTH_SHORT
+                ).show()
+            } else if (refreshed != held) {
+                phasedOutDialogPhone = refreshed
             }
         }
     }
@@ -1411,6 +1525,34 @@ fun PhoneListScreen(
     }
 
     // Comparison confirmation dialog
+    // Discontinued-model picker (extended long press on a card)
+    phasedOutDialogPhone?.let { held ->
+        // Every model with available inventory, any variant, any location.
+        val availableModelKeys = remember(phones) {
+            (phones + PhoneListHolder.allDevices)
+                .map { modelKey(it.manufacturer, it.model) }
+                .toHashSet()
+        }
+        PhasedOutComparisonDialog(
+            heldPhone = held,
+            deviceType = deviceType,
+            availableModelKeys = availableModelKeys,
+            imageLoader = imageLoader,
+            onDismiss = { phasedOutDialogPhone = null },
+            onModelSelected = { model ->
+                context.startActivity(
+                    buildComparisonIntent(
+                        context = context,
+                        phone1 = held,
+                        phone2 = model.toComparisonPhone(),
+                        phone2Discontinued = true
+                    )
+                )
+                phasedOutDialogPhone = null
+            }
+        )
+    }
+
     if (showComparisonDialog && markedPhoneForComparison != null && phoneToCompareWith != null) {
         AlertDialog(
             onDismissRequest = {
@@ -1579,46 +1721,13 @@ fun PhoneListScreen(
                 TextButton(
                     onClick = {
                         // Navigate to comparison activity
-                        val intent = Intent(context, PhoneComparisonActivity::class.java).apply {
-                            // Phone 1 data
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DOC_ID, markedPhoneForComparison!!.phoneDocId)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MANUFACTURER, markedPhoneForComparison!!.manufacturer)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_MODEL, markedPhoneForComparison!!.model)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RAM, markedPhoneForComparison!!.ram)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_STORAGE, markedPhoneForComparison!!.storage)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RETAIL_PRICE, markedPhoneForComparison!!.retailPrice)
-                            putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE1_COLORS, ArrayList(markedPhoneForComparison!!.colors))
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_CHIPSET, markedPhoneForComparison!!.chipset)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_FRONT_CAMERA, markedPhoneForComparison!!.frontCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REAR_CAMERA, markedPhoneForComparison!!.rearCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_BATTERY, markedPhoneForComparison!!.batteryCapacity)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_DISPLAY_SIZE, markedPhoneForComparison!!.displaySize)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_OS, markedPhoneForComparison!!.os)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_NETWORK, markedPhoneForComparison!!.network)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_RESOLUTION, markedPhoneForComparison!!.resolution)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_REFRESH_RATE, markedPhoneForComparison!!.refreshRate)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE1_WIRED_CHARGING, markedPhoneForComparison!!.wiredCharging)
-
-                            // Phone 2 data
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DOC_ID, phoneToCompareWith!!.phoneDocId)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MANUFACTURER, phoneToCompareWith!!.manufacturer)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_MODEL, phoneToCompareWith!!.model)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RAM, phoneToCompareWith!!.ram)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_STORAGE, phoneToCompareWith!!.storage)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RETAIL_PRICE, phoneToCompareWith!!.retailPrice)
-                            putStringArrayListExtra(PhoneComparisonActivity.EXTRA_PHONE2_COLORS, ArrayList(phoneToCompareWith!!.colors))
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_CHIPSET, phoneToCompareWith!!.chipset)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_FRONT_CAMERA, phoneToCompareWith!!.frontCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REAR_CAMERA, phoneToCompareWith!!.rearCamera)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_BATTERY, phoneToCompareWith!!.batteryCapacity)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_DISPLAY_SIZE, phoneToCompareWith!!.displaySize)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_OS, phoneToCompareWith!!.os)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_NETWORK, phoneToCompareWith!!.network)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_RESOLUTION, phoneToCompareWith!!.resolution)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_REFRESH_RATE, phoneToCompareWith!!.refreshRate)
-                            putExtra(PhoneComparisonActivity.EXTRA_PHONE2_WIRED_CHARGING, phoneToCompareWith!!.wiredCharging)
-                        }
-                        context.startActivity(intent)
+                        context.startActivity(
+                            buildComparisonIntent(
+                                context = context,
+                                phone1 = markedPhoneForComparison!!,
+                                phone2 = phoneToCompareWith!!
+                            )
+                        )
 
                         showComparisonDialog = false
                         markedPhoneForComparison = null
@@ -1652,7 +1761,7 @@ fun PhoneListScreen(
     // computed once per configuration here, never per card.
     val tabletTier = rememberTabletTier()
 
-    val cardLayoutConfig = remember(screenWidthDp, tabletTier) {
+    val cardLayoutConfig = remember(screenWidthDp, tabletTier, useCompactMode) {
         // First set of calculations (was at top of PhoneCard)
         val useVerticalSpecLayout = screenWidthDp < 800.dp
         val cardHeight = if (useVerticalSpecLayout) 330.dp else 300.dp
@@ -1671,8 +1780,10 @@ fun PhoneListScreen(
             else -> 1f
         }
 
-        // Estimate the available width for RAM/Storage/Price section
-        val estimatedContentWidth = screenWidthDp - 32.dp - 40.dp - 148.dp - startPadding
+        // Estimate the available width for RAM/Storage/Price section.
+        // The image column (140dp + 8dp padding) is absent in Compact Mode.
+        val imageColumnWidth = if (useCompactMode) 0.dp else 148.dp
+        val estimatedContentWidth = screenWidthDp - 32.dp - 40.dp - imageColumnWidth - startPadding
 
         // Calculate font scale based on estimated width
         val scaleFactor = (estimatedContentWidth / 600.dp).coerceAtMost(1f)
@@ -1700,7 +1811,8 @@ fun PhoneListScreen(
             storagePriceSpacing = storagePriceSpacing,
             ramStorageWeight = ramStorageWeight,
             priceWeight = priceWeight,
-            imageHeightFraction = imageHeightFraction
+            imageHeightFraction = imageHeightFraction,
+            hideImageColumn = useCompactMode
         )
     }
 
@@ -1806,6 +1918,9 @@ fun PhoneListScreen(
                                     showComparisonDialog = true
                                 }
                             },
+                            onExtendedLongClick = { variant ->
+                                openPhasedOutDialog(mergedVariantToPhone(group, variant))
+                            },
                             isAlternate = index % 2 == 1,
                             initialColorIndex = index % 2
                         )
@@ -1848,6 +1963,7 @@ fun PhoneListScreen(
                                     showComparisonDialog = true
                                 }
                             },
+                            onExtendedLongClick = { openPhasedOutDialog(phone) },
                             isAlternate = index % 2 == 1,
                             initialColorIndex = index % 2  // Alternate starting color
                         )
@@ -2007,6 +2123,7 @@ fun PhoneCard(
     isMarkedForComparison: Boolean = false,
     onClick: (selectedColorName: String) -> Unit,
     onLongClick: () -> Unit = {},
+    onExtendedLongClick: () -> Unit = {},
     isAlternate: Boolean = false,
     initialColorIndex: Int = 0
 ) {
@@ -2248,7 +2365,15 @@ fun PhoneCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(layoutConfig.cardHeight)
+            .then(
+                if (layoutConfig.hideImageColumn) {
+                    // Compact Mode: fixed height becomes a minimum so content on
+                    // narrow screens grows the card instead of being clipped.
+                    Modifier.heightIn(min = layoutConfig.cardHeight).height(IntrinsicSize.Min)
+                } else {
+                    Modifier.height(layoutConfig.cardHeight)
+                }
+            )
             .then(
                 if (isMarkedForComparison) {
                     Modifier.border(2.dp, COMPARISON_BORDER_COLOR, RoundedCornerShape(16.dp))
@@ -2256,14 +2381,19 @@ fun PhoneCard(
                     Modifier
                 }
             )
-            .combinedClickable(
+            .extendedCombinedClickable(
                 onClick = {
-                    val currentColorName = colorsWithImages.getOrNull(getActualColorIndex(pagerState.currentPage))?.colorName ?: ""
+                    // No pager in Compact Mode, so the first colour stands in
+                    // for "the colour currently shown" (spec FR 10).
+                    val currentColorName = if (layoutConfig.hideImageColumn) {
+                        colorsWithImages.firstOrNull()?.colorName ?: ""
+                    } else {
+                        colorsWithImages.getOrNull(getActualColorIndex(pagerState.currentPage))?.colorName ?: ""
+                    }
                     onClick(currentColorName)
                 },
-                onLongClick = {
-                    onLongClick()
-                }
+                onLongClick = { onLongClick() },
+                onExtendedLongClick = { onExtendedLongClick() }
             ),
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation),
@@ -2377,16 +2507,21 @@ fun PhoneCard(
                 // OPTIMIZATION #8: All values come from layoutConfig (computed once in PhoneListScreen)
                 // This eliminates LocalConfiguration read + 15 calculations per card during scroll
 
+                // Compact Mode: chips take their natural width and the price
+                // gets the remainder, shrinking to fit on narrow screens.
+                val compact = layoutConfig.hideImageColumn
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = layoutConfig.startPadding, end = 0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(layoutConfig.storagePriceSpacing),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (compact) 12.dp else layoutConfig.storagePriceSpacing
+                    ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // First 3 columns worth of space for RAM and Storage
                     Row(
-                        modifier = Modifier.weight(layoutConfig.ramStorageWeight),
+                        modifier = if (compact) Modifier else Modifier.weight(layoutConfig.ramStorageWeight),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
@@ -2395,7 +2530,7 @@ fun PhoneCard(
                             modifier = Modifier.border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(6.dp))
                         ) {
                             Text(
-                                text = "${phone.ram}GB RAM",
+                                text = if (compact) "${phone.ram}GB" else "${phone.ram}GB RAM",
                                 modifier = Modifier.padding(horizontal = layoutConfig.chipPaddingH, vertical = layoutConfig.chipPaddingV),
                                 fontSize = layoutConfig.ramStorageFontSize,
                                 fontWeight = FontWeight.Bold,
@@ -2409,7 +2544,7 @@ fun PhoneCard(
                             modifier = Modifier.border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(6.dp))
                         ) {
                             Text(
-                                text = "${phone.storage}GB Storage",
+                                text = if (compact) "${phone.storage}GB" else "${phone.storage}GB Storage",
                                 modifier = Modifier.padding(horizontal = layoutConfig.chipPaddingH, vertical = layoutConfig.chipPaddingV),
                                 fontSize = layoutConfig.ramStorageFontSize,
                                 fontWeight = FontWeight.Bold,
@@ -2418,22 +2553,37 @@ fun PhoneCard(
                         }
                     }
 
-                    // Price aligned with 4th column (Charging/Rear Cam)
-                    Text(
-                        text = formattedPrice,
-                        modifier = Modifier.weight(layoutConfig.priceWeight),
-                        fontSize = layoutConfig.priceFontSize,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFDB2E2E),
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.End
-                    )
+                    if (compact) {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            AutoSizeTextDetail(
+                                text = formattedPrice,
+                                maxFontSize = layoutConfig.priceFontSize,
+                                minFontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFDB2E2E)
+                            )
+                        }
+                    } else {
+                        // Price aligned with 4th column (Charging/Rear Cam)
+                        Text(
+                            text = formattedPrice,
+                            modifier = Modifier.weight(layoutConfig.priceWeight),
+                            fontSize = layoutConfig.priceFontSize,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDB2E2E),
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.End
+                        )
+                    }
                 }
             }
 
-            // Right side - Phone image and colors
-            Column(
+            // Right side - Phone image and colors (hidden in Compact Mode)
+            if (!layoutConfig.hideImageColumn) Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Phone image with swipe - using fixed width container to prevent card rearranging
