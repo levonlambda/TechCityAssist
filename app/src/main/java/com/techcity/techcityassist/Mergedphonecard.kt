@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -227,6 +229,9 @@ private val MERGED_CARD_ELEVATION_EVEN = 8.dp
 private val COLOR_BAR_WIDTH = 5.dp
 private val COLOR_BAR_HEIGHT = 26.dp
 
+// Compact Mode has no selected colour: the "stocked here" bar uses this neutral fill
+private val COMPACT_AVAILABILITY_FILL = Color(0xFF333333)
+
 /**
  * Parse hex color string to Compose Color (for merged card)
  */
@@ -360,8 +365,9 @@ fun MergedPhoneCard(
         return if (actualColorCount > 0) page % actualColorCount else 0
     }
 
-    // Current selected color
-    val currentColorIndex = getActualColorIndex(pagerState.currentPage)
+    // Current selected color. Compact Mode has no pager, so the first colour
+    // stands in for "the colour currently shown" (spec FR 10).
+    val currentColorIndex = if (layoutConfig.hideImageColumn) 0 else getActualColorIndex(pagerState.currentPage)
     val currentColorName = colorsWithImages.getOrNull(currentColorIndex)?.colorName ?: ""
     val currentColorHex = colorsWithImages.getOrNull(currentColorIndex)?.hexColor ?: ""
 
@@ -388,7 +394,16 @@ fun MergedPhoneCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(cardHeight)
+            .then(
+                if (layoutConfig.hideImageColumn) {
+                    // Compact Mode: the fixed height is a minimum. On narrow
+                    // screens the vertical spec layout plus several variant rows
+                    // can need more, so the card grows instead of clipping rows.
+                    Modifier.heightIn(min = cardHeight).height(IntrinsicSize.Min)
+                } else {
+                    Modifier.height(cardHeight)
+                }
+            )
             .extendedCombinedClickable(
                 onClick = { onClick(group.variants.first(), currentColorName) },
                 onLongClick = { onLongClick(group.variants.first()) },
@@ -514,17 +529,31 @@ fun MergedPhoneCard(
                             it.ram == variant.ram && it.storage == variant.storage
                         }
 
-                        // Fill colour used when the variant is stocked at the current location
-                        val fillColor = if (currentColorHex.isNotEmpty()) {
-                            parseHexColorMerged(currentColorHex)
-                        } else {
-                            getColorFromName(currentColorName)
+                        // Fill colour used when the variant is stocked at the current
+                        // location. Compact Mode has no selected colour, so use a
+                        // neutral fill.
+                        val fillColor = when {
+                            layoutConfig.hideImageColumn -> COMPACT_AVAILABILITY_FILL
+                            currentColorHex.isNotEmpty() -> parseHexColorMerged(currentColorHex)
+                            else -> getColorFromName(currentColorName)
                         }
 
                         // Three-state availability relative to the selected location.
                         // A cache written before locations were tracked has no
                         // colorLocations: fall back to the colour-only rule.
-                        val availability = if (variant.colorLocations.isEmpty()) {
+                        // Compact Mode cannot pick a colour, so the bar reflects the
+                        // variant's stock across every colour (union of locations).
+                        val availability = if (layoutConfig.hideImageColumn) {
+                            if (variant.colorLocations.isEmpty()) {
+                                if (variant.colors.isNotEmpty()) LocationAvailability.HERE
+                                else LocationAvailability.NONE
+                            } else {
+                                LocationManager.availability(
+                                    variant.colorLocations.values.flatten(),
+                                    LocationManager.selectedLocation
+                                )
+                            }
+                        } else if (variant.colorLocations.isEmpty()) {
                             if (isAvailableInSelectedColor) LocationAvailability.HERE
                             else LocationAvailability.NONE
                         } else {
@@ -549,11 +578,11 @@ fun MergedPhoneCard(
                                 shape = RoundedCornerShape(6.dp),
                                 color = Color.White,
                                 modifier = Modifier
-                                    .width(90.dp)
+                                    .width(if (layoutConfig.hideImageColumn) 60.dp else 90.dp)
                                     .border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(6.dp))
                             ) {
                                 Text(
-                                    text = "${variant.ram}GB RAM",
+                                    text = if (layoutConfig.hideImageColumn) "${variant.ram}GB" else "${variant.ram}GB RAM",
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -571,11 +600,11 @@ fun MergedPhoneCard(
                                 shape = RoundedCornerShape(6.dp),
                                 color = Color.White,
                                 modifier = Modifier
-                                    .width(110.dp)
+                                    .width(if (layoutConfig.hideImageColumn) 76.dp else 110.dp)
                                     .border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(6.dp))
                             ) {
                                 Text(
-                                    text = "${variant.storage}GB Storage",
+                                    text = if (layoutConfig.hideImageColumn) "${variant.storage}GB" else "${variant.storage}GB Storage",
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -595,22 +624,40 @@ fun MergedPhoneCard(
                                 height = COLOR_BAR_HEIGHT
                             )
 
-                            Spacer(modifier = Modifier.weight(1f))
+                            if (layoutConfig.hideImageColumn) {
+                                // Compact Mode: the price takes whatever width is left
+                                // and shrinks to stay on one line on narrow screens.
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    AutoSizeTextDetail(
+                                        text = "₱${String.format("%,.2f", variant.retailPrice)}",
+                                        maxFontSize = 18.sp,
+                                        minFontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFDB2E2E)
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
 
-                            // Price - consistent alignment for all rows
-                            Text(
-                                text = "₱${String.format("%,.2f", variant.retailPrice)}",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFDB2E2E)
-                            )
+                                // Price - consistent alignment for all rows
+                                Text(
+                                    text = "₱${String.format("%,.2f", variant.retailPrice)}",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDB2E2E)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Right side - Phone image and color selector
-            Column(
+            // Right side - Phone image and color selector (hidden in Compact Mode)
+            if (!layoutConfig.hideImageColumn) Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.width(140.dp)  // Fixed width to prevent compression
             ) {

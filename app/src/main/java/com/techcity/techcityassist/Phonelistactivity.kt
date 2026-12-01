@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import android.os.Bundle
 import android.util.Log
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -231,7 +232,11 @@ data class CardLayoutConfig(
     // and SMALL tier (9" or less): the card image fills this fraction of its
     // slot height (~15% smaller) so its edges stay inside the 140dp column. Other tiers
     // keep 1f, i.e. the original fillMaxHeight().
-    val imageHeightFraction: Float = 1f
+    val imageHeightFraction: Float = 1f,
+
+    // Compact Mode (spec: compact-mode-phone-list): hide the card's image
+    // column (pager, colour name, colour dots) so the specs get the full width.
+    val hideImageColumn: Boolean = false
 )
 
 /**
@@ -359,6 +364,9 @@ fun MainScreen(
 
     // View mode: false = expanded (individual cards), true = merged (grouped cards)
     var useMergedView by remember { mutableStateOf(true) }
+
+    // Compact Mode: hides the card image column. Persisted per device.
+    var useCompactMode by remember { mutableStateOf(ViewModePrefs.isCompactMode(context)) }
 
     // Store location picker (opened from the kebab menu)
     var showLocationDialog by remember { mutableStateOf(false) }
@@ -761,6 +769,30 @@ fun MainScreen(
                             }
                         )
 
+                        // Compact Mode: hide card images so specs fit on phones
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = useCompactMode,
+                                        onCheckedChange = null,
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = Color(0xFFFCF9F5),
+                                            checkmarkColor = Color.Black,
+                                            uncheckedColor = Color.Black
+                                        )
+                                    )
+                                    Text("Compact Mode", color = Color.Black)
+                                }
+                            },
+                            onClick = {
+                                useCompactMode = !useCompactMode
+                                ViewModePrefs.setCompactMode(context, useCompactMode)
+                            }
+                        )
+
                         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                         // Sign out: clears cached data and returns to the login
@@ -797,7 +829,8 @@ fun MainScreen(
                     } ?: "All"
                 }
             },
-            useMergedView = useMergedView
+            useMergedView = useMergedView,
+            useCompactMode = useCompactMode
         )
     }
 }
@@ -986,7 +1019,8 @@ fun PhoneListScreen(
     selectedManufacturer: String = "All",
     deviceType: String = "phone",
     onManufacturersLoaded: (List<String>) -> Unit = {},
-    useMergedView: Boolean = false
+    useMergedView: Boolean = false,
+    useCompactMode: Boolean = false
 ) {
     val context = LocalContext.current
     var phones by remember { mutableStateOf<List<Phone>>(emptyList()) }
@@ -1727,7 +1761,7 @@ fun PhoneListScreen(
     // computed once per configuration here, never per card.
     val tabletTier = rememberTabletTier()
 
-    val cardLayoutConfig = remember(screenWidthDp, tabletTier) {
+    val cardLayoutConfig = remember(screenWidthDp, tabletTier, useCompactMode) {
         // First set of calculations (was at top of PhoneCard)
         val useVerticalSpecLayout = screenWidthDp < 800.dp
         val cardHeight = if (useVerticalSpecLayout) 330.dp else 300.dp
@@ -1746,8 +1780,10 @@ fun PhoneListScreen(
             else -> 1f
         }
 
-        // Estimate the available width for RAM/Storage/Price section
-        val estimatedContentWidth = screenWidthDp - 32.dp - 40.dp - 148.dp - startPadding
+        // Estimate the available width for RAM/Storage/Price section.
+        // The image column (140dp + 8dp padding) is absent in Compact Mode.
+        val imageColumnWidth = if (useCompactMode) 0.dp else 148.dp
+        val estimatedContentWidth = screenWidthDp - 32.dp - 40.dp - imageColumnWidth - startPadding
 
         // Calculate font scale based on estimated width
         val scaleFactor = (estimatedContentWidth / 600.dp).coerceAtMost(1f)
@@ -1775,7 +1811,8 @@ fun PhoneListScreen(
             storagePriceSpacing = storagePriceSpacing,
             ramStorageWeight = ramStorageWeight,
             priceWeight = priceWeight,
-            imageHeightFraction = imageHeightFraction
+            imageHeightFraction = imageHeightFraction,
+            hideImageColumn = useCompactMode
         )
     }
 
@@ -2328,7 +2365,15 @@ fun PhoneCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(layoutConfig.cardHeight)
+            .then(
+                if (layoutConfig.hideImageColumn) {
+                    // Compact Mode: fixed height becomes a minimum so content on
+                    // narrow screens grows the card instead of being clipped.
+                    Modifier.heightIn(min = layoutConfig.cardHeight).height(IntrinsicSize.Min)
+                } else {
+                    Modifier.height(layoutConfig.cardHeight)
+                }
+            )
             .then(
                 if (isMarkedForComparison) {
                     Modifier.border(2.dp, COMPARISON_BORDER_COLOR, RoundedCornerShape(16.dp))
@@ -2338,7 +2383,13 @@ fun PhoneCard(
             )
             .extendedCombinedClickable(
                 onClick = {
-                    val currentColorName = colorsWithImages.getOrNull(getActualColorIndex(pagerState.currentPage))?.colorName ?: ""
+                    // No pager in Compact Mode, so the first colour stands in
+                    // for "the colour currently shown" (spec FR 10).
+                    val currentColorName = if (layoutConfig.hideImageColumn) {
+                        colorsWithImages.firstOrNull()?.colorName ?: ""
+                    } else {
+                        colorsWithImages.getOrNull(getActualColorIndex(pagerState.currentPage))?.colorName ?: ""
+                    }
                     onClick(currentColorName)
                 },
                 onLongClick = { onLongClick() },
@@ -2456,16 +2507,21 @@ fun PhoneCard(
                 // OPTIMIZATION #8: All values come from layoutConfig (computed once in PhoneListScreen)
                 // This eliminates LocalConfiguration read + 15 calculations per card during scroll
 
+                // Compact Mode: chips take their natural width and the price
+                // gets the remainder, shrinking to fit on narrow screens.
+                val compact = layoutConfig.hideImageColumn
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = layoutConfig.startPadding, end = 0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(layoutConfig.storagePriceSpacing),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        if (compact) 12.dp else layoutConfig.storagePriceSpacing
+                    ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // First 3 columns worth of space for RAM and Storage
                     Row(
-                        modifier = Modifier.weight(layoutConfig.ramStorageWeight),
+                        modifier = if (compact) Modifier else Modifier.weight(layoutConfig.ramStorageWeight),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
@@ -2474,7 +2530,7 @@ fun PhoneCard(
                             modifier = Modifier.border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(6.dp))
                         ) {
                             Text(
-                                text = "${phone.ram}GB RAM",
+                                text = if (compact) "${phone.ram}GB" else "${phone.ram}GB RAM",
                                 modifier = Modifier.padding(horizontal = layoutConfig.chipPaddingH, vertical = layoutConfig.chipPaddingV),
                                 fontSize = layoutConfig.ramStorageFontSize,
                                 fontWeight = FontWeight.Bold,
@@ -2488,7 +2544,7 @@ fun PhoneCard(
                             modifier = Modifier.border(1.dp, Color(0xFFE0E0E0), RoundedCornerShape(6.dp))
                         ) {
                             Text(
-                                text = "${phone.storage}GB Storage",
+                                text = if (compact) "${phone.storage}GB" else "${phone.storage}GB Storage",
                                 modifier = Modifier.padding(horizontal = layoutConfig.chipPaddingH, vertical = layoutConfig.chipPaddingV),
                                 fontSize = layoutConfig.ramStorageFontSize,
                                 fontWeight = FontWeight.Bold,
@@ -2497,22 +2553,37 @@ fun PhoneCard(
                         }
                     }
 
-                    // Price aligned with 4th column (Charging/Rear Cam)
-                    Text(
-                        text = formattedPrice,
-                        modifier = Modifier.weight(layoutConfig.priceWeight),
-                        fontSize = layoutConfig.priceFontSize,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFDB2E2E),
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.End
-                    )
+                    if (compact) {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            AutoSizeTextDetail(
+                                text = formattedPrice,
+                                maxFontSize = layoutConfig.priceFontSize,
+                                minFontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFDB2E2E)
+                            )
+                        }
+                    } else {
+                        // Price aligned with 4th column (Charging/Rear Cam)
+                        Text(
+                            text = formattedPrice,
+                            modifier = Modifier.weight(layoutConfig.priceWeight),
+                            fontSize = layoutConfig.priceFontSize,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDB2E2E),
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.End
+                        )
+                    }
                 }
             }
 
-            // Right side - Phone image and colors
-            Column(
+            // Right side - Phone image and colors (hidden in Compact Mode)
+            if (!layoutConfig.hideImageColumn) Column(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Phone image with swipe - using fixed width container to prevent card rearranging
