@@ -159,20 +159,32 @@ val MANUFACTURER_FILTERS = listOf(
     "Infinix",
     "Tecno",
     "Xiaomi",
+    "Poco",
     "Honor",
     "Vivo",
+    "Villaon",
     "Itel",
     "Oppo",
     "Realme"
 )
 
-// Priority order for manufacturers
+// Priority order for manufacturers. Drives both the home screen brand grid
+// and the filter chip row; brands not listed follow alphabetically.
+// The three yellow logos (Poco, Villaon, Realme) are spaced so that no two
+// are side by side or stacked in the home screen's two-column grid.
 val MANUFACTURER_PRIORITY = listOf(
     "Apple",
     "Samsung",
     "Infinix",
     "Tecno",
-    "Xiaomi"
+    "Xiaomi",
+    "Poco",
+    "Honor",
+    "Vivo",
+    "Villaon",
+    "Itel",
+    "Oppo",
+    "Realme"
 )
 
 class PhoneListActivity : ComponentActivity() {
