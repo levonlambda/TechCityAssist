@@ -232,6 +232,7 @@ fun HomeScreen(
     // Screen size tier (see Screensizeclass.kt). SMALL (9" or less) gets a
     // 25% smaller logo and shorter brand pills so five brand rows fit
     // without scrolling; MEDIUM (11") gets shorter two-column pills only.
+    // A sixth brand row shrinks the pills on every tier (see sixRowGrid).
     val homeTier = rememberTabletTier()
     val isSmallTablet = homeTier == TabletTier.SMALL
 
@@ -333,8 +334,10 @@ fun HomeScreen(
                     )
                 } else {
                     // Up to 5 brands: single column matching the category buttons.
-                    // More than 5: two-column grid so ~10 fit without scrolling;
-                    // scrolling only kicks in beyond that.
+                    // More than 5: two-column grid. Up to 10 brands (5 rows) use
+                    // the tier's normal pill; 11-12 brands (6 rows) use a pill
+                    // scaled down so the grid is no taller than 5 rows.
+                    // Scrolling only kicks in beyond 12.
                     val launchBrand: (String) -> Unit = { brand ->
                         if (!hasLaunchedList) {
                             hasLaunchedList = true
@@ -358,6 +361,25 @@ fun HomeScreen(
                     val compactPillHeight = if (isSmallTablet) 64.dp else 80.dp
                     val brandRowSpacing = if (isSmallTablet) 12.dp else 16.dp
 
+                    // Six or more rows (11+ brands): scale every pill down in
+                    // both width and height so six rows plus their gaps are
+                    // exactly as tall as five rows of this tier's normal
+                    // pill. Scaling both keeps the tier's existing crop, so
+                    // no logo is cut off more than it is at five rows.
+                    val sixRowGrid = useTwoColumns && (brands.size + 1) / 2 >= 6
+                    val fiveRowRowWidth =
+                        minOf(520f, LocalConfiguration.current.screenWidthDp * 0.9f)
+                    val fiveRowPillWidth = (fiveRowRowWidth - 16f) / 2f
+                    val fiveRowPillHeight = if (compactBrandGrid) {
+                        compactPillHeight.value
+                    } else {
+                        fiveRowPillWidth * 261f / 640f  // natural logo proportions
+                    }
+                    val sixRowScale = (5f * fiveRowPillHeight - brandRowSpacing.value) /
+                            (6f * fiveRowPillHeight)
+                    val sixRowPillWidth = (fiveRowPillWidth * sixRowScale).dp
+                    val sixRowPillHeight = (fiveRowPillHeight * sixRowScale).dp
+
                     Column(
                         modifier = Modifier
                             .weight(1f, fill = false)
@@ -374,15 +396,46 @@ fun HomeScreen(
                                     // fillMaxWidth fixes the width, a later max
                                     // cap is ignored. Capped row -> ~226dp wide,
                                     // ~92dp tall pills, so 5+ rows fit on screen.
-                                    modifier = Modifier
-                                        .widthIn(max = 520.dp)
-                                        .fillMaxWidth(0.9f),
+                                    // Six-row grid: pills carry their own fixed
+                                    // size, so the row just wraps them (centred).
+                                    modifier = if (sixRowGrid) {
+                                        Modifier
+                                    } else {
+                                        Modifier
+                                            .widthIn(max = 520.dp)
+                                            .fillMaxWidth(0.9f)
+                                    },
                                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     rowBrands.forEach { brand ->
                                         val logoRes = brandLogoRes(brand)
-                                        if (logoRes != null) {
+                                        if (sixRowGrid) {
+                                            if (logoRes != null) {
+                                                BrandLogoButton(
+                                                    logoRes = logoRes,
+                                                    brand = brand,
+                                                    onClick = { launchBrand(brand) },
+                                                    enabled = !isSyncing,
+                                                    modifier = Modifier
+                                                        .width(sixRowPillWidth)
+                                                        .height(sixRowPillHeight),
+                                                    keepAspect = false
+                                                )
+                                            } else {
+                                                // Same slot as the logo pills so
+                                                // the columns stay aligned
+                                                HomeButton(
+                                                    text = brand,
+                                                    onClick = { launchBrand(brand) },
+                                                    enabled = !isSyncing,
+                                                    modifier = Modifier
+                                                        .width(sixRowPillWidth)
+                                                        .height(minOf(sixRowPillHeight, 56.dp)),
+                                                    fontSize = 18.sp
+                                                )
+                                            }
+                                        } else if (logoRes != null) {
                                             if (compactBrandGrid) {
                                                 BrandLogoButton(
                                                     logoRes = logoRes,
@@ -415,7 +468,13 @@ fun HomeScreen(
                                     }
                                     // Keep a lone last button the same width as the others
                                     if (rowBrands.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                        Spacer(
+                                            modifier = if (sixRowGrid) {
+                                                Modifier.width(sixRowPillWidth)
+                                            } else {
+                                                Modifier.weight(1f)
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1036,9 +1095,11 @@ fun brandLogoRes(brand: String): Int? = when (brand.lowercase()) {
     "infinix" -> R.drawable.brand_infinix
     "itel" -> R.drawable.brand_itel
     "oppo" -> R.drawable.brand_oppo
+    "poco" -> R.drawable.brand_poco
     "realme" -> R.drawable.brand_realme
     "samsung" -> R.drawable.brand_samsung
     "tecno" -> R.drawable.brand_tecno
+    "villaon" -> R.drawable.brand_villaon
     "vivo" -> R.drawable.brand_vivo
     "xiaomi" -> R.drawable.brand_xiaomi
     else -> null
